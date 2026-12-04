@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Sengaja tanpa permission internet: hub ini tidak menelepon API apa pun.
-         Tugas agent eksternal dijalankan di agent-nya lalu hasilnya ditempel balik. -->
+    <!-- v2: izin internet HANYA untuk panggilan API ke provider yang user isi
+         key-nya (Gemini/Groq/OpenRouter/DeepSeek). Tanpa key, aplikasi tetap
+         jalan penuh dalam mode tempel hasil dan tidak menelepon apa pun. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

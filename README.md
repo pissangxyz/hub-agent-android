@@ -9,6 +9,28 @@ Ini rebuild native dari versi web (Muse Space "Hub Agent") — bukan wrapper
 web. Datanya tersimpan **hanya di HP** (Room database lokal) dan **tidak
 sinkron** dengan versi Space.
 
+## Yang ada di v2 (model OpenBot di Android)
+
+- **Pekerja API langsung dari HP:** tugas untuk agent API (Gemini, Groq,
+  OpenRouter) bisa dijalankan dari aplikasi — tanpa ditempel. Rantai
+  fallback otomatis: Gemini (gratis, utama) → Groq (gratis) → OpenRouter
+  (model gratis) → DeepSeek (opsional, berbayar). Kalau satu gagal (mis.
+  kena rate limit), hub otomatis pindah ke berikut.
+- **Rantai antar pekerja:** hasil tugas yang selesai lebih dulu diteruskan
+  sebagai konteks ke tugas berikut (tombol "Jalankan Semua Tugas API"
+  menjalankan tugas berurutan).
+- **Pengaturan API key:** key dimasukkan di tab Pengaturan, disimpan
+  terenkripsi di HP (EncryptedSharedPreferences + Keystore). Tanpa key pun
+  aplikasi tetap jalan penuh dalam mode tempel hasil v1.
+- **Perintah siap bagikan:** tombol "Bagikan" di tiap tugas mengirim
+  perintah lewat ACTION_SEND ke aplikasi agent-nya (DeepSeek, Gemini,
+  mochi, dll.) — hasilnya tetap ditempel balik.
+- **Jujur soal batas (ditulis di aplikasi):** mochi & agent aplikasi tidak
+  bisa dikontrol langsung dari hub — tidak ada API publik Muse. Aplikasi
+  tidak berlagak bisa mengontrol yang tidak bisa dikontrol.
+- **Bug v1 diperbaiki:** tombol "Pindah" di papan tugas tidak lagi kepotong
+  jadi dua baris.
+
 ## Yang ada di v1
 
 - **Registry agent (bisa dikembangin, bukan permanen):** tambah, ubah, hapus
@@ -21,11 +43,26 @@ sinkron** dengan versi Space.
   bisa diubah: pindahkan tugas ke agent lain dari papan tugas.
 - **Papan tugas:** status Antre / Jalan / Selesai / Gagal, plus hasil tiap
   tugas.
-- **Paste-back jujur:** tugas untuk agent eksternal (DeepSeek, Gemini)
+- **Paste-back jujur:** tugas untuk agent eksternal (mochi, Jojo, Agen Muse)
   dijalankan di agent-nya masing-masing, lalu hasilnya ditempel balik ke
-  tugas. Aplikasi ini **tidak menelepon API apa pun** — tidak ada kunci API,
-  tidak ada rahasia, tidak ada iklan, tidak ada tracking. Bahkan aplikasi
-  ini tidak meminta permission internet.
+  tugas. Sejak v2, agent API bisa jalan langsung kalau API key sudah diisi
+  di Pengaturan; tanpa key, aplikasi tidak menelepon API apa pun. Tidak ada
+  iklan, tidak ada tracking.
+
+## Cara dapat API key (gratis, tanpa kartu)
+
+- **Gemini:** buka aistudio.google.com → Get API key → Create API key.
+  Free tier, tanpa kartu.
+- **Groq:** buka console.groq.com → API Keys → Create API Key. Free tier,
+  tanpa kartu.
+- **OpenRouter:** buka openrouter.ai → Keys → Create Key. Model `:free`
+  gratis, tanpa kartu.
+- **DeepSeek (opsional, berbayar):** platform.deepseek.com → API keys.
+  Pay-per-use — bukan andalan gratis.
+
+Key dimasukkan di tab **Pengaturan** di aplikasi. Key hanya tersimpan di HP,
+tidak pernah dikirim ke mana pun kecuali ke provider yang bersangkutan saat
+tugas dijalankan.
 
 ## Install APK
 
@@ -63,15 +100,20 @@ Butuh JDK 17 + Android SDK (API 34). Lalu:
 Arsitektur sengaja dibuat registry-driven supaya gampang dikembangin:
 
 - `data/` — Room: `Agent`, `Command`, `HubTask` + DAO + `Seed` (4 agent awal).
-- `logic/Splitter.kt` — logika Kepala memecah perintah (cocokkan kata kunci
-  ke tag kemampuan). Ganti file ini kalau mau pembagian tugas yang lebih
-  pintar.
+- `api/` — pekerja API: `ApiKeys` (key terenkripsi), `ApiClient`
+  (HTTPS + JSON), `ApiChain` (fallback Gemini → Groq → OpenRouter → DeepSeek).
+- `work/ApiTaskWorker.kt` — eksekusi tugas di latar (WorkManager).
+- `logic/` — `Splitter.kt` (Kepala memecah perintah, kata kunci) +
+  `OrderText.kt` (perintah siap bagikan).
 - `ui/` — `HubViewModel` + `HubApp` (Compose, Material 3, semua teks
   Bahasa Indonesia).
 
-Ide pengembangan berikut: sinkronisasi antar perangkat, wiring API agent
-(butuh kunci, simpan aman — jangan pernah taruh kunci di repo/chat),
-notifikasi saat tugas selesai.
+Ide pengembangan berikut: sinkronisasi antar perangkat, splitter Kepala
+pakai LLM (Gemini free tier), notifikasi saat tugas selesai.
+
+Yang sengaja TIDAK dibangun (di luar spek): CLI desktop, computer use /
+AccessibilityService, browser yang dikontrol agent, model lokal on-device,
+sinkronisasi server.
 
 ## Lisensi
 
@@ -89,7 +131,11 @@ status and results.
 - Agent registry is extensible (add/edit/delete agents, change the head).
 - Task splitting is local and simple (keyword matching against capability
   tags).
-- No network calls, no API keys, no ads, no tracking. Data lives only on
-  the phone (Room) and is **not synced** with the Muse Space version.
+- v2: in-app API workers (Gemini free tier first, then Groq and OpenRouter
+  free models as fallback, DeepSeek optional paid). API keys are stored
+  encrypted on the phone (EncryptedSharedPreferences). Without keys the app
+  still works fully in paste-back mode. External-app agents (e.g. mochi)
+  remain paste-back — there is no public Muse API.
+- No ads, no tracking. Data lives only on the phone (Room) and is **not synced** with the Muse Space version.
 - CI (GitHub Actions) builds a debug APK on every push to `main`; download
   it from the Actions tab (`hub-agent-debug-apk` artifact).

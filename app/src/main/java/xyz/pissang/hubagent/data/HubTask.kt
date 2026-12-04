@@ -13,5 +13,9 @@ data class HubTask(
     val agentId: String,
     val agentName: String,
     val status: String,
-    val result: String = ""
+    val result: String = "",
+    /** Provider API yang menghasilkan result ("Gemini", "Groq", ...). Kosong = tempel hasil. */
+    val providerUsed: String = "",
+    /** Pesan error terakhir kalau status "Gagal". */
+    val error: String = ""
 )

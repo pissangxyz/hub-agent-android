@@ -1,5 +1,6 @@
 package xyz.pissang.hubagent.ui
 
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,10 +17,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,16 +37,21 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import xyz.pissang.hubagent.api.ApiKeys
 import xyz.pissang.hubagent.data.Agent
 import xyz.pissang.hubagent.data.HubTask
+import xyz.pissang.hubagent.logic.OrderText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,13 +76,19 @@ fun HubApp(vm: HubViewModel) {
                     icon = { Icon(Icons.Filled.Person, contentDescription = null) },
                     label = { Text("Agent") }
                 )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    label = { Text("Pengaturan") }
+                )
             }
         }
     ) { padding ->
-        if (tab == 0) {
-            CommandTab(vm, agents, tasks, Modifier.padding(padding))
-        } else {
-            AgentTab(vm, agents, Modifier.padding(padding))
+        when (tab) {
+            0 -> CommandTab(vm, agents, tasks, Modifier.padding(padding))
+            1 -> AgentTab(vm, agents, Modifier.padding(padding))
+            else -> SettingsTab(vm, Modifier.padding(padding))
         }
     }
 }
@@ -87,16 +101,35 @@ private fun CommandTab(
     modifier: Modifier = Modifier
 ) {
     val head = agents.firstOrNull { it.role == "Kepala" }
+    val context = LocalContext.current
     var commandText by remember { mutableStateOf("") }
     var resultTask by remember { mutableStateOf<HubTask?>(null) }
     var resultText by remember { mutableStateOf("") }
     var reassignTask by remember { mutableStateOf<HubTask?>(null) }
+
+    val agentsById = agents.associateBy { it.id }
+    val hasAntreApi = tasks.any { it.status == "Antre" && agentsById[it.agentId]?.connectionType == "API" }
 
     Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
         Text(
             text = if (head != null) "Kepala: ${head.name}" else "Belum ada Kepala",
             fontWeight = FontWeight.Bold
         )
+        Spacer(Modifier.height(8.dp))
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
+            )
+        ) {
+            Text(
+                "Jujur soal batas: agent aplikasi (mochi, Jojo, Agen Muse) tidak bisa " +
+                    "dikontrol langsung dari hub — tugasnya dijalankan di aplikasinya, " +
+                    "hasilnya ditempel balik. Agent API (Gemini, Groq, OpenRouter) bisa " +
+                    "jalan langsung kalau API key sudah diisi di Pengaturan.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = commandText,
@@ -118,6 +151,13 @@ private fun CommandTab(
         Spacer(Modifier.height(16.dp))
         Text("Papan Tugas", fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
+        if (hasAntreApi) {
+            Button(
+                onClick = { vm.runAllApiTasks() },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Jalankan Semua Tugas API") }
+            Spacer(Modifier.height(8.dp))
+        }
         if (tasks.isEmpty()) {
             Text("Belum ada tugas. Ketik perintah di atas, Kepala akan memecahnya jadi tugas.")
         } else {
@@ -126,8 +166,10 @@ private fun CommandTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(tasks, key = { it.id }) { task ->
+                    val agent = agentsById[task.agentId]
                     TaskCard(
                         task = task,
+                        isApi = agent?.connectionType == "API",
                         onJalan = { vm.setStatus(task, "Jalan") },
                         onSelesai = { vm.setStatus(task, "Selesai") },
                         onGagal = { vm.setStatus(task, "Gagal") },
@@ -137,7 +179,25 @@ private fun CommandTab(
                             resultText = task.result
                             resultTask = task
                         },
-                        onPindah = { reassignTask = task }
+                        onPindah = { reassignTask = task },
+                        onJalankan = { vm.runTask(task) },
+                        onBagikan = {
+                            val finished = tasks.filter {
+                                it.commandId == task.commandId &&
+                                    it.id != task.id &&
+                                    it.status == "Selesai" &&
+                                    it.result.isNotBlank()
+                            }
+                            val ctx = finished.joinToString("\n") { "- ${it.agentName}: ${it.result}" }
+                            val text = OrderText.build(task, ctx)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(intent, "Bagikan perintah ke ${task.agentName}")
+                            )
+                        }
                     )
                 }
             }
@@ -208,13 +268,16 @@ private fun statusColor(status: String): Color = when (status) {
 @Composable
 private fun TaskCard(
     task: HubTask,
+    isApi: Boolean,
     onJalan: () -> Unit,
     onSelesai: () -> Unit,
     onGagal: () -> Unit,
     onUlangi: () -> Unit,
     onHapus: () -> Unit,
     onTempelHasil: () -> Unit,
-    onPindah: () -> Unit
+    onPindah: () -> Unit,
+    onJalankan: () -> Unit,
+    onBagikan: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
@@ -226,33 +289,51 @@ private fun TaskCard(
                     onClick = {},
                     label = { Text(task.status) }
                 )
+                if (task.providerUsed.isNotBlank()) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text("via ${task.providerUsed}") }
+                    )
+                }
             }
             if (task.result.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text("Hasil:", fontWeight = FontWeight.Bold)
                 Text(task.result)
             }
+            if (task.error.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text("Error:", fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                Text(task.error, color = Color(0xFFC62828))
+            }
             Spacer(Modifier.height(8.dp))
+            // Baris 1: aksi status. Baris 2: pindah / bagikan / jalankan — dipisah
+            // supaya tombol "Pindah" tidak kepotong jadi dua baris (bug v1).
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (task.status) {
                     "Antre" -> {
-                        TextButton(onClick = onJalan) { Text("Jalan") }
-                        TextButton(onClick = onHapus) { Text("Hapus") }
+                        TextButton(onClick = onJalan) { Text("Jalan", maxLines = 1) }
+                        TextButton(onClick = onHapus) { Text("Hapus", maxLines = 1) }
                     }
                     "Jalan" -> {
-                        TextButton(onClick = onSelesai) { Text("Selesai") }
-                        TextButton(onClick = onTempelHasil) { Text("Tempel Hasil") }
-                        TextButton(onClick = onGagal) { Text("Gagal") }
+                        TextButton(onClick = onSelesai) { Text("Selesai", maxLines = 1) }
+                        TextButton(onClick = onTempelHasil) { Text("Tempel Hasil", maxLines = 1) }
+                        TextButton(onClick = onGagal) { Text("Gagal", maxLines = 1) }
                     }
                     else -> {
-                        TextButton(onClick = onUlangi) { Text("Ulangi") }
-                        TextButton(onClick = onTempelHasil) { Text("Tempel Hasil") }
-                        TextButton(onClick = onHapus) { Text("Hapus") }
+                        TextButton(onClick = onUlangi) { Text("Ulangi", maxLines = 1) }
+                        TextButton(onClick = onTempelHasil) { Text("Tempel Hasil", maxLines = 1) }
+                        TextButton(onClick = onHapus) { Text("Hapus", maxLines = 1) }
                     }
                 }
-                TextButton(onClick = onPindah) { Text("Pindah") }
             }
-            // Warna status sebagai penanda kecil (teks status sudah ada di chip)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onPindah) { Text("Pindah", maxLines = 1) }
+                TextButton(onClick = onBagikan) { Text("Bagikan", maxLines = 1) }
+                if (isApi && (task.status == "Antre" || task.status == "Gagal")) {
+                    TextButton(onClick = onJalankan) { Text("Jalankan", maxLines = 1) }
+                }
+            }
             Text(
                 text = "Status: ${task.status}",
                 color = statusColor(task.status),
@@ -360,6 +441,13 @@ private fun AgentCard(
             Text("Provider: ${agent.provider}")
             Text("Koneksi: ${agent.connectionType}")
             Text("Kemampuan: ${agent.capabilities}")
+            Text(
+                when (agent.connectionType) {
+                    "API" -> "Bisa jalan otomatis (butuh API key di Pengaturan)."
+                    else -> "Tempel hasil — tugas dijalankan di aplikasinya, tidak otomatis."
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (agent.role != "Kepala") {
@@ -371,6 +459,98 @@ private fun AgentCard(
                         Icon(Icons.Filled.Delete, contentDescription = "Hapus")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTab(
+    vm: HubViewModel,
+    modifier: Modifier = Modifier
+) {
+    val keysVersion by vm.keysChanged.collectAsState()
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Pengaturan API", fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Key disimpan terenkripsi di HP ini saja — tidak pernah keluar dari HP, " +
+                    "tidak masuk repo atau chat. Tanpa key pun hub tetap jalan penuh " +
+                    "dalam mode tempel hasil.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        items(ApiKeys.PROVIDERS, key = { it }) { provider ->
+            ApiKeyCard(vm = vm, provider = provider, refreshTick = keysVersion)
+        }
+        item {
+            Text(
+                "Urutan pekerja API: Gemini → Groq → OpenRouter → DeepSeek. Kalau satu " +
+                    "gagal (mis. kena rate limit), hub otomatis pindah ke berikut.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Catatan: tugas latar (WorkManager) bisa tertunda kalau HP sedang hemat " +
+                    "baterai (Doze). Buka aplikasinya supaya tugas jalan.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Jujur: mochi & agent aplikasi tetap tempel hasil — tidak ada API publik " +
+                    "Muse, jadi hub tidak bisa menjalankan mochi langsung.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun ApiKeyCard(
+    vm: HubViewModel,
+    provider: String,
+    refreshTick: Int
+) {
+    var input by remember { mutableStateOf("") }
+    val masked = vm.maskedKey(provider)
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(ApiKeys.displayName(provider), fontWeight = FontWeight.Bold)
+            Text(ApiKeys.costNote(provider), style = MaterialTheme.typography.bodySmall)
+            Text(ApiKeys.keyHint(provider), style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (masked != null) "Tersimpan: $masked" else "Belum diisi",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold
+            )
+            key(refreshTick) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text("API key baru") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Button(
+                    onClick = {
+                        vm.saveApiKey(provider, input)
+                        input = ""
+                    },
+                    enabled = input.isNotBlank()
+                ) { Text("Simpan", maxLines = 1) }
+                TextButton(
+                    onClick = { vm.clearApiKey(provider) },
+                    enabled = masked != null
+                ) { Text("Hapus", maxLines = 1) }
             }
         }
     }

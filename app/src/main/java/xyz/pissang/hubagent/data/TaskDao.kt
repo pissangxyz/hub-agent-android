@@ -13,6 +13,13 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY rowid DESC")
     fun observeAll(): Flow<List<HubTask>>
 
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun getById(id: String): HubTask?
+
+    /** Tugas satu perintah, urutan dibuat (paling lama dulu) — untuk rantai antar pekerja. */
+    @Query("SELECT * FROM tasks WHERE commandId = :commandId ORDER BY rowid ASC")
+    suspend fun getByCommand(commandId: String): List<HubTask>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(tasks: List<HubTask>)
 
