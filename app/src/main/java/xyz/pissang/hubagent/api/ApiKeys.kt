@@ -3,7 +3,7 @@ package xyz.pissang.hubagent.api
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import androidx.security.crypto.MasterKeys
 
 /**
  * Penyimpanan API key terenkripsi di HP (EncryptedSharedPreferences +
@@ -47,11 +47,11 @@ class ApiKeys(context: Context) {
         }
     }
 
+    // security-crypto 1.0.0: MasterKey (singular) baru ada di 1.1.0-alpha; di 1.0.0
+    // pakai MasterKeys.getOrCreate — ini API kanonik versi stabil ini.
     private val prefs: SharedPreferences = EncryptedSharedPreferences.create(
         "hub_api_keys_v2",
-        MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build(),
+        MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
         context.applicationContext,
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
